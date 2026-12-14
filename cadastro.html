@@ -159,7 +159,8 @@ noscript{position:fixed;inset:0;z-index:99;background:#fff;display:grid;place-it
 
 /* ======================= CONFIGURAÇÃO ======================= */
 const CONFIG = {
-  SHEETS_URL: 'https://script.google.com/macros/s/AKfycbyCELbX0-uOO-WtQb1vhrig_ViA9hgHIiv8tfUz8lEuQ8XD1CABA2hw7TrJ9yloovI8/exec',   // cole aqui a URL do Web App do Apps Script (veja o passo a passo no arquivo .md)
+  SHEETS_URL: 'https://script.google.com/macros/s/AKfycbyh1o5th_ILhB6g4Rd0Jn6-tikN9BvYwtsNAi1WTFlMLKNAPKcj9v6ljHKodC5TKmnFFg/exec',   // cole aqui a URL do Web App do Apps Script (veja o passo a passo no arquivo .md)
+  SHEET_GVIZ_URL: 'https://docs.google.com/spreadsheets/d/15_lq__VulaIFyMuiyAGAegSUXODJgi0DO6dvrsd74-s/gviz/tq?tqx=out:json',
   BRAND: 'Cadastro de Clientes',
   LOGO_URL: ''      // ex.: 'logo.png'
 };
@@ -231,9 +232,6 @@ const STEPS = [
   { key:'nome', label:'Nome completo', type:'text', title:'Qual é o seu <b>NOME COMPLETO</b>?', ph:'Digite seu nome completo', ac:'name', im:'text',
     fmt:v => v.replace(/\s{2,}/g,' ').replace(/^\s+/,''),
     val:v => { const p = v.trim().split(/\s+/); return p.length >= 2 && p.every(x => x.length >= 2) ? '' : 'Informe nome e sobrenome.'; } },
-  { key:'segmento', label:'Segmento', type:'choice', title:'Qual é o seu <b>SEGMENTO</b>?', options:SEGMENTOS },
-  { key:'whatsapp', label:'WhatsApp', type:'text', title:'Qual é o seu <b>WHATSAPP</b>?', hint:'Com DDD.', ph:'(11) 99999-9999', ac:'tel-national', im:'tel', fmt:mask.phone,
-    val:v => { const d = digits(v); return d.length === 11 && d[2] === '9' && +d.slice(0,2) >= 11 ? '' : 'Digite o DDD e o número com 9 dígitos, ex.: (11) 99999-9999.'; } },
   { key:'cpf', label:'CPF', type:'text', title:'Qual é o número do <b>CPF</b>?', ph:'000.000.000-00', im:'numeric', fmt:mask.cpf,
     val:v => validCPF(v) ? '' : 'Esse CPF não parece válido. Confira os números.' },
   { key:'cnpj', label:'CNPJ', type:'text', title:'Qual é o número do <b>CNPJ</b>?', hint:'Se não tiver, toque em “Não tenho CNPJ”.', ph:'00.000.000/0000-00', im:'text', fmt:mask.cnpj,
@@ -243,6 +241,9 @@ const STEPS = [
   { key:'rg', label:'RG', type:'text', title:'Qual é o número do <b>RG</b>?', ph:'Digite o número do RG', im:'text',
     fmt:v => v.toUpperCase().replace(/[^0-9A-Z.\-xX]/g,'').slice(0,16),
     val:v => digits(v).length >= 5 ? '' : 'Informe o número do RG.' },
+  { key:'whatsapp', label:'WhatsApp', type:'text', title:'Qual é o seu <b>WHATSAPP</b>?', hint:'Com DDD.', ph:'(11) 99999-9999', ac:'tel-national', im:'tel', fmt:mask.phone,
+    val:v => { const d = digits(v); return d.length === 11 && d[2] === '9' && +d.slice(0,2) >= 11 ? '' : 'Digite o DDD e o número com 9 dígitos, ex.: (11) 99999-9999.'; } },
+  { key:'segmento', label:'Segmento', type:'choice', title:'Qual é o seu <b>SEGMENTO</b>?', options:SEGMENTOS },
   { key:'nascimento', label:'Data de nascimento', type:'text', title:'Qual é a <b>DATA DE NASCIMENTO</b>?', ph:'dd/mm/aaaa', ac:'bday', im:'numeric', fmt:mask.date,
     val:v => validDate(v) ? '' : 'Digite uma data válida no formato dd/mm/aaaa.' },
   { key:'email', label:'E-mail', type:'text', title:'Qual é o seu <b>E-MAIL</b>?', ph:'nome@exemplo.com', ac:'email', im:'email',
@@ -271,7 +272,7 @@ const IDX = k => STEPS.findIndex(s => s.key === k);
 /* ---------- estado ---------- */
 const A = {};
 let cur = 0, busy = false, editing = false, cepState = 'idle', cepData = null, cepFor = '', manual = false, addrFor = '';
-let cpfDup = false, updateMode = false, updateRow = null;
+let cpfDup = false, updateMode = false, updateRow = null, existingData = null, existingLoading = false;
 const startedAt = Date.now();
 
 /* ---------- construção das telas ---------- */
@@ -279,7 +280,7 @@ const stage = $('#stage');
 function qNum(step){ const n = QUESTIONS.indexOf(step) + 1; return `<span class="num" aria-hidden="true">${n} ${ICON.arrow}</span>`; }
 
 function slideHTML(s, i){
-  const h = (inner, cls = '') => `<section class="slide ${cls}" data-i="${i}" data-k="${s.key}" aria-hidden="true" inert><div class="q">${inner}</div></section>`;
+  const h = (inner, cls = '') => `<section class="slide ${cls}" data-i="${s.type}" data-k="${s.key}" aria-hidden="true" inert><div class="q">${inner}</div></section>`;
   const okBtn = (txt = 'OK') => `<div class="actions"><button type="button" class="ok" data-act="next">${txt} ${ICON.check}</button><span class="kbd">pressione <b>Enter ↵</b></span></div>`;
   if (s.type === 'welcome') return h(`
     <div class="welcome">
@@ -299,8 +300,8 @@ function slideHTML(s, i){
       <div class="f" data-f="estado"><label for="f-estado">Estado</label><select class="big" id="f-estado" autocomplete="address-level1"><option value="">UF</option>${UFS.map(u => `<option>${u}</option>`).join('')}</select></div>
     </div>
     <p class="err" role="alert"></p>${okBtn()}`);
-  if (s.type === 'review') return h(`<span class="num" aria-hidden="true">${ICON.check} Quase lá</span><h2>Confira os seus <b>DADOS</b></h2>
-    <p class="hint">Se estiver tudo certo, é só enviar.</p><dl class="review" id="review"></dl>
+  if (s.type === 'review') return h(`<span class="num" aria-hidden="true" id="review-kicker">${ICON.check} Quase lá</span><h2 id="review-title">Confira os seus <b>DADOS</b></h2>
+    <p class="hint" id="review-hint">Se estiver tudo certo, é só enviar.</p><dl class="review" id="review"></dl>
     <p class="err" role="alert" id="send-err"></p>
     <div class="actions"><button type="button" class="primary" id="send" data-act="send">Enviar ${ICON.arrow}</button></div>`);
   if (s.type === 'done') return h(`<div class="done">
@@ -349,13 +350,20 @@ function onEnter(s){
   if (s.type === 'choice'){ $$('.opt', el).forEach(o => { const on = o.dataset.v === A[s.key]; o.classList.toggle('sel', on); o.setAttribute('aria-checked', on); }); }
   if (s.type === 'address'){
     if (addrFor !== A.cep){
-      const d = (!manual && cepData) ? cepData : { endereco:'', bairro:'', cidade:'', estado:'' };
+      const d = (!manual && cepData) ? cepData
+        : (updateMode ? { endereco:A.endereco || '', bairro:A.bairro || '', cidade:A.cidade || '', estado:A.estado || '' }
+                      : { endereco:'', bairro:'', cidade:'', estado:'' });
       ['endereco','bairro','cidade','estado'].forEach(k => { $('#f-' + k).value = d[k] || ''; });
       addrFor = A.cep;
     }
   }
   if (s.key === 'numero'){ const a = [A.endereco, A.bairro].filter(Boolean).join(', '); $('.hint', el) || el.querySelector('h2').insertAdjacentHTML('afterend', '<p class="hint"></p>'); $('.hint', el).textContent = a ? `${a} – ${A.cidade}/${A.estado}` : ''; }
-  if (s.type === 'review') buildReview();
+  if (s.type === 'review'){
+    const k = $('#review-kicker'), t = $('#review-title'), hh = $('#review-hint');
+    if (updateMode){ if (k) k.innerHTML = ICON.check + ' Cadastro encontrado'; if (t) t.innerHTML = 'Atualize os seus <b>DADOS</b>'; if (hh) hh.textContent = 'Seus dados já estão preenchidos. Corrija o que mudou e envie.'; }
+    else { if (k) k.innerHTML = ICON.check + ' Quase lá'; if (t) t.innerHTML = 'Confira os seus <b>DADOS</b>'; if (hh) hh.textContent = 'Se estiver tudo certo, é só enviar.'; }
+    buildReview();
+  }
   if (s.type === 'done'){ const segEl = $('#done-seg'); if (segEl) segEl.textContent = A.segmento || '—'; }
 }
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -390,6 +398,7 @@ function next(){
   setErr(el, ''); advance(s);
 }
 function advance(s){
+  if (updateMode && !(s.key === 'cep' && addrFor !== A.cep)){ editing = false; return go(IDX('review')); } /* modo atualizar: volta sempre para a revisao (CEP novo pede o endereco antes) */
   if (editing){
     if (s.key === 'cep' && addrFor !== A.cep){ }
     else { editing = false; return go(IDX('review')); }
@@ -402,6 +411,76 @@ function advance(s){
 let cpfCheckSeq = 0;
 function showCpfFound(el, html, cls){ const f = $('#found-cpf', el); if (!f) return; f.className = 'found show ' + (cls || ''); f.innerHTML = html; }
 function hideCpfFound(el){ const f = $('#found-cpf', el); if (f){ f.className = 'found'; f.innerHTML = ''; } }
+function fetchExistingData(cpf){ /* busca os dados atuais da linha direto da planilha (gviz via script, interceptando o setResponse; funciona mesmo com o Apps Script antigo) */
+  const d = digits(cpf); if (!d) return Promise.resolve(null);
+  const applyRow = row => {
+    if (!row || !row.c) return null;
+    const cols = row.c.map(c => (c == null || c.v == null) ? '' : String(c.v));
+    const out = {};
+    GVIZ_HEADERS.forEach((h, i2) => { const f = INVERSE_MAP[h]; const v = cols[i2]; if (f && v !== undefined && v !== '') out[f] = v; });
+    if (out.nascimento) out.nascimento = fmtSheetDate(out.nascimento);
+    /* a planilha guarda CPF e CEP como numero (o zero a esquerda some): recompoe antes de formatar */
+    if (out.cpf) out.cpf = mask.cpf(digits(out.cpf).padStart(11, '0'));
+    if (out.cnpj && out.cnpj !== 'N/A') out.cnpj = mask.cnpj(out.cnpj);
+    if (out.cep) out.cep = mask.cep(digits(out.cep).padStart(8, '0'));
+    if (out.numero && /^\d+(\.0+)?$/.test(String(out.numero).trim())) out.numero = String(parseInt(out.numero, 10));
+    if (out.whatsapp) out.whatsapp = mask.phone(out.whatsapp);
+    return out;
+  };
+  const findRow = table => {
+    if (!table || !table.cols || !table.rows) return null;
+    const labels = table.cols.map(c => String((c && c.label) || '').trim());
+    table.cols.forEach((c, idx) => { GVIZ_HEADERS[idx] = labels[idx] || GVIZ_HEADERS[idx]; });
+    const ci = labels.indexOf('Qual é o número do seu CPF?');
+    if (ci < 0) return null;
+    const alvo = d.padStart(11, '0');
+    for (const r of table.rows){
+      const v = (r.c && r.c[ci]) ? r.c[ci].v : null;
+      if (v !== null && v !== undefined && digits(String(v)).padStart(11, '0') === alvo) return applyRow(r);
+    }
+    return null;
+  };
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (!done){ done = true; resolve(v); } };
+    const timer = setTimeout(() => finish(null), 10000);
+    const sc = document.createElement('script');
+    /* o script do gviz responde chamando google.visualization.Query.setResponse(dados): interceptamos essa chamada */
+    window.google = window.google || {};
+    window.google.visualization = window.google.visualization || {};
+    window.google.visualization.Query = window.google.visualization.Query || {};
+    const anterior = window.google.visualization.Query.setResponse;
+    window.google.visualization.Query.setResponse = resp => {
+      clearTimeout(timer);
+      try { sc.remove(); } catch (e) {}
+      window.google.visualization.Query.setResponse = anterior;
+      finish(resp && resp.table ? findRow(resp.table) : null);
+    };
+    sc.onerror = () => { /* se o script falhar, o fetch abaixo ainda tenta */ };
+    sc.src = CONFIG.SHEET_GVIZ_URL || '';
+    (document.head || document.documentElement).appendChild(sc);
+    if (CONFIG.SHEET_GVIZ_URL) setTimeout(() => {
+      if (done) return;
+      fetch(CONFIG.SHEET_GVIZ_URL).then(r => r.text()).then(txt => {
+        if (done) return;
+        const m = String(txt).match(/\{([\s\S]*)\}\s*\);?\s*$/);
+        if (!m) return;
+        let obj; try { obj = JSON.parse('{' + m[1] + '}'); } catch (e) { return; }
+        clearTimeout(timer); finish(obj && obj.table ? findRow(obj.table) : null);
+      }).catch(() => {});
+    }, 600);
+  });
+}
+const GVIZ_HEADERS = [];
+function fmtSheetDate(v){
+  const s = String(v == null ? '' : v).trim();
+  let m = s.match(/^Date\((\d{4}),(\d{1,2}),(\d{1,2})\)/); /* celula de data do gviz: Date(ano, mes 0-11, dia) */
+  if (m) return ('0' + m[3]).slice(-2) + '/' + ('0' + (parseInt(m[2], 10) + 1)).slice(-2) + '/' + m[1];
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return m[3] + '/' + m[2] + '/' + m[1];
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return ('0' + m[1]).slice(-2) + '/' + ('0' + m[2]).slice(-2) + '/' + m[3];
+  const d2 = new Date(s); if (!isNaN(d2.getTime())) return ('0' + d2.getDate()).slice(-2) + '/' + ('0' + (d2.getMonth() + 1)).slice(-2) + '/' + d2.getFullYear();
+  return s;
+}
 function checkCpfRemote(cpf){
   return new Promise((resolve, reject) => {
     if (!CONFIG.SHEETS_URL) return resolve({ exists:false, demo:true });
@@ -418,7 +497,7 @@ function checkCpfRemote(cpf){
   });
 }
 async function checkCpfAndAdvance(s, el, v){
-  if (!CONFIG.SHEETS_URL){ cpfDup = false; updateMode = false; updateRow = null; hideCpfFound(el); setErr(el, ''); return advance(s); }
+  if (!CONFIG.SHEETS_URL){ cpfDup = false; updateMode = false; updateRow = null; existingData = null; existingLoading = false; hideCpfFound(el); setErr(el, ''); return advance(s); }
   const seq = ++cpfCheckSeq;
   const btn = $('[data-act="next"]', el); if (btn) btn.disabled = true;
   showCpfFound(el, ICON.spin + '<p>Verificando seu CPF…</p>', 'load');
@@ -428,17 +507,25 @@ async function checkCpfAndAdvance(s, el, v){
     if (btn) btn.disabled = false;
     if (data && data.exists){
       cpfDup = true; updateMode = false; updateRow = data.row || null;
+      existingData = (data.data && typeof data.data === 'object') ? data.data : null;
+      if (!existingData){
+        existingLoading = true;
+        showCpfFound(el, ICON.spin + '<p>Este CPF já está cadastrado em nossa base.<small>Carregando seus dados para atualizar…</small></p>', 'load');
+        try { const dd = await fetchExistingData(v); if (dd) existingData = dd; } catch (e) {}
+        if (seq !== cpfCheckSeq || STEPS[cur] !== s) return;
+        existingLoading = false;
+      }
       showCpfFound(el, ICON.pin + '<p>Este CPF já está cadastrado em nossa base.<small>Se quiser atualizar, seus dados substituirão o cadastro anterior — sem duplicar.</small></p><button type="button" class="chip alert" data-act="cpf-update">Atualizar cadastro existente</button>', 'dup');
       setErr(el, 'Para continuar, toque em “Atualizar cadastro existente”.');
       return;
     }
-    cpfDup = false; updateMode = false; updateRow = null;
+    cpfDup = false; updateMode = false; updateRow = null; existingData = null; existingLoading = false;
     hideCpfFound(el); setErr(el, ''); return advance(s);
   } catch (e) {
     if (btn) btn.disabled = false;
     if (seq !== cpfCheckSeq || STEPS[cur] !== s) return; /* resposta atrasada (editou ou voltou): ignora */
     console.warn('[CPF] Não foi possível verificar agora; o Apps Script confere de novo no envio:', e);
-    cpfDup = false; updateMode = false; updateRow = null; hideCpfFound(el);
+    cpfDup = false; updateMode = false; updateRow = null; existingData = null; existingLoading = false; hideCpfFound(el);
     return advance(s); /* nao trava a cliente por falha de rede */
   }
 }
@@ -474,7 +561,7 @@ async function onCepInput(inp){
 
 /* ---------- revisão e envio ---------- */
 const LABELS = [
-  ['nome','Nome completo'],['segmento','Segmento'],['whatsapp','WhatsApp'],['cpf','CPF'],['cnpj','CNPJ'],['rg','RG'],
+  ['nome','Nome completo'],['cpf','CPF'],['cnpj','CNPJ'],['rg','RG'],['whatsapp','WhatsApp'],['segmento','Segmento'],
   ['nascimento','Data de nascimento'],['email','E-mail'],['cep','CEP'],['endereco','Endereço'],['numero','Número'],
   ['complemento','Complemento'],['bairro','Bairro'],['cidade','Cidade'],['estado','Estado'],['rede_social','Rede social']
 ];
@@ -501,6 +588,7 @@ const SHEET_MAP = {
   whatsapp: 'Qual é o seu Whatsapp?',
   segmento: 'Qual é o seu SEGMENTO?'
 };
+const INVERSE_MAP = {}; Object.keys(SHEET_MAP).forEach(k => { INVERSE_MAP[SHEET_MAP[k]] = k; });
 function mapToSheet(obj){
   const row = {};
   Object.entries(SHEET_MAP).forEach(([k, col]) => row[col] = obj[k] ?? '');
@@ -547,7 +635,17 @@ document.addEventListener('click', e => {
   if (act === 'next') return next();
   if (act === 'send') return send();
   if (act === 'chip'){ const inp = $('input', slides[cur]); inp.value = t.dataset.v; return next(); }
-  if (act === 'cpf-update'){ updateMode = true; cpfDup = true; A.cpf = $('input', slides[cur]).value.trim(); setErr(slides[cur], ''); if (editing){ editing = false; return go(IDX('review')); } return go(cur + 1); }
+  if (act === 'cpf-update'){
+    if (existingLoading){ setErr(slides[cur], 'Carregando seus dados, aguarde um instante…'); return; }
+    updateMode = true; cpfDup = true;
+    const typedCpf = $('input', slides[cur]).value.trim(); A.cpf = typedCpf;
+    if (existingData) Object.keys(existingData).forEach(kk => { const v = existingData[kk]; if (v !== undefined && v !== null && v !== '') A[kk] = v; });
+    A.cpf = typedCpf; /* o CPF digitado vence sempre */
+    cepData = null; cepState = 'idle'; cepFor = ''; addrFor = ''; manual = false;
+    STEPS.forEach(st => { if (st.type === 'text' || st.type === 'cep'){ const inp2 = $('#f-' + st.key); if (inp2 && A[st.key] !== undefined) inp2.value = A[st.key]; } });
+    setErr(slides[cur], ''); editing = false;
+    return go(IDX('review')); /* direto para a revisao, ja preenchida com os dados da planilha */
+  }
   if (act === 'manual'){ manual = true; A.cep = $('input', slides[cur]).value.trim(); setErr(slides[cur], ''); addrFor = ''; return go(IDX('endereco')); }
   if (act === 'edit'){ editing = true; return go(IDX(t.dataset.k)); }
 });
@@ -557,7 +655,7 @@ document.addEventListener('input', e => {
   if (s.fmt && s.type !== 'address'){ const f = s.fmt(inp.value); if (f !== inp.value) inp.value = f; }
   slides[cur].classList.remove('invalid'); if (s.type !== 'cep') setErr(slides[cur], '');
   if (s.type === 'address') $$('.f', slides[cur]).forEach(x => x.classList.remove('invalid'));
-  if (s.key === 'cpf'){ cpfCheckSeq++; cpfDup = false; updateMode = false; updateRow = null; hideCpfFound(slides[cur]); }
+  if (s.key === 'cpf'){ cpfCheckSeq++; cpfDup = false; updateMode = false; updateRow = null; existingData = null; existingLoading = false; hideCpfFound(slides[cur]); }
   if (s.type === 'cep') onCepInput(inp);
 });
 document.addEventListener('keydown', e => {
@@ -603,11 +701,13 @@ render();
        /exec?action=checkCpf&cpf=123...&callback=__cpfCb...
      (JSONP — porque o Apps Script não envia header CORS; script tag contorna)
    - Se o CPF já existir: aparece "Este CPF já está cadastrado..." + botão
-     "Atualizar cadastro existente". Ao enviar, o Apps Script ATUALIZA a
-     mesma linha (não duplica).
+     "Atualizar cadastro existente". Ao tocar nele, o formulário vai direto
+     para a revisão já preenchida com os dados da planilha — basta corrigir
+     o que mudou e enviar; o servidor ATUALIZA a mesma linha (não duplica).
    - Se não existir: o fluxo segue normalmente e grava uma linha nova.
-   - O servidor confere de novo no envio (__update), então mesmo se a
-     consulta falhar (rede), não duplica.
+   - O servidor confere de novo no envio, então mesmo se a consulta falhar
+     (rede), não duplica. E a consulta checkCpf já devolve os dados atuais
+     da linha (campo "data") para abrir a revisão já preenchida.
 
    CÓDIGO DO APPS SCRIPT (cole no editor — arquivo Code.gs):
 
@@ -617,9 +717,12 @@ render();
    function getSheet_() {
      return SpreadsheetApp.openById(SHEET_ID).getSheets()[0];
    }
+
    function normCpf_(v) {
      return String(v == null ? '' : v).replace(/\D/g, '');
    }
+
+   /** Retorna o número da linha (1 = cabeçalho) onde o CPF está, ou null. */
    function findCpfRow_(cpf) {
      var sheet = getSheet_();
      var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
@@ -634,9 +737,54 @@ render();
      var target = normCpf_(cpf);
      if (!target) return null;
      for (var r = 0; r < values.length; r++) {
-       if (normCpf_(values[r][0]) === target) return r + 2; // linha da planilha (1 = cabeçalho)
+       if (normCpf_(values[r][0]) === target) return r + 2;
      }
      return null;
+   }
+
+   var SHEET_TO_FIELD = {
+     'Qual é o seu NOME?': 'nome',
+     'Qual é o número do seu CPF?': 'cpf',
+     'Qual é o número do seu RG?': 'rg',
+     'Qual é o número do seu CNPJ?': 'cnpj',
+     'Qual é a sua DATA DE NASCIMENTO?': 'nascimento',
+     'Qual é o seu  EMAIL?': 'email',
+     'Qual é o seu ENDEREÇO - RUA/AV.': 'endereco',
+     'Qual é o NÚMERO DO IMOVEL?': 'numero',
+     'Qual é o COMPLEMENTE?': 'complemento',
+     'Qual é o seu BAIRRO?': 'bairro',
+     'Qual é o seu CEP?': 'cep',
+     'Qual é a sua CIDADE?': 'cidade',
+     'Qual  é o seu ESTADO?': 'estado',
+     'Qual é sua REDE SOCIAL?': 'rede_social',
+     'Qual é o seu Whatsapp?': 'whatsapp',
+     'Qual é o seu SEGMENTO?': 'segmento'
+   };
+   function fmtDate_(v) {
+     if (v instanceof Date) return Utilities.formatDate(v, 'America/Sao_Paulo', 'dd/MM/yyyy');
+     var s = String(v == null ? '' : v).trim();
+     var m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); /* texto ISO: 1990-05-17... */
+     if (m) return m[3] + '/' + m[2] + '/' + m[1];
+     m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); /* ja esta dd/MM/aaaa */
+     if (m) return ('0' + m[1]).slice(-2) + '/' + ('0' + m[2]).slice(-2) + '/' + m[3];
+     var d = new Date(s); /* ultimo recurso: texto longo do Sheets */
+     if (!isNaN(d.getTime())) return Utilities.formatDate(d, 'America/Sao_Paulo', 'dd/MM/yyyy');
+     return s;
+   }
+   /** Lê a linha rowNum e devolve {campo: valor} só com valores não vazios (datas em dd/MM/yyyy). */
+   function getRowData_(rowNum) {
+     var sheet = getSheet_();
+     var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+     var values = sheet.getRange(rowNum, 1, 1, headers.length).getValues()[0];
+     var out = {};
+     for (var i = 0; i < headers.length; i++) {
+       var field = SHEET_TO_FIELD[String(headers[i] || '').trim()];
+       if (!field) continue;
+       var v = values[i];
+       if (v === null || v === undefined || v === '') continue;
+       out[field] = (field === 'nascimento') ? fmtDate_(v) : String(v);
+     }
+     return out;
    }
    function jsonOut_(obj, callback) {
      var json = JSON.stringify(obj);
@@ -644,6 +792,7 @@ render();
      return ContentService.createTextOutput(body)
        .setMimeType(callback ? ContentService.MimeType.JAVASCRIPT : ContentService.MimeType.JSON);
    }
+
    function doGet(e) {
      try {
        var p = (e && e.parameter) || {};
@@ -651,19 +800,20 @@ render();
        if (p.action === 'ping') return jsonOut_({ ok: true }, cb);
        if (p.action === 'checkCpf') {
          var row = findCpfRow_(p.cpf || '');
-         return jsonOut_({ exists: !!row, row: row }, cb);
+         return jsonOut_({ exists: !!row, row: row, data: row ? getRowData_(row) : null }, cb);
        }
        return jsonOut_({ ok: true }, cb);
      } catch (err) {
        return ContentService.createTextOutput('Erro: ' + err.toString());
      }
    }
+
    function doPost(e) {
      try {
        var sheet = getSheet_();
        var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
        var params = (e && e.parameter) || {};
-          var row = headers.map(function (h) {
+       var row = headers.map(function (h) {
          return h ? (params[h] || '') : '';
        });
        if (headers[0] === 'Carimbo de data/hora') row[0] = new Date();
@@ -678,13 +828,12 @@ render();
        return ContentService.createTextOutput('Erro: ' + err.toString());
      }
    }
-
    TESTES RÁPIDOS (com a URL /exec já implantada):
    - .../exec?action=ping
        -> {"ok":true}   (confirma que a nova versão está no ar)
    - .../exec?action=checkCpf&cpf=SEU_CPF&callback=test
-       -> test({"exists":true,"row":2});  se já estiver cadastrado
-       -> test({"exists":false,"row":null}); se não estiver
+       -> test({"exists":true,"row":2,"data":{...}});  se já estiver cadastrado
+       -> test({"exists":false,"row":null,"data":null}); se não estiver
 
    OBS: mapear por nome de coluna = robusto. Se renomear o cabeçalho do CPF
    na planilha, ajuste CPF_HEADER acima (e o SHEET_MAP no HTML).
