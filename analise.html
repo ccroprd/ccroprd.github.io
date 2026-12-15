@@ -42,8 +42,14 @@ th{font-size:17px;font-weight:700;color:#111}
 .tree-box{background:#f7f4ef;border:1px solid #d4cabd;border-radius:12px;padding:16px 18px;font-family:'Courier New',monospace;font-size:14px;line-height:1.7;white-space:pre-wrap;color:#222;margin-top:12px}
 .note-box{background:#f7f4ef;border:1px solid #d4cabd;border-radius:12px;padding:16px 18px;margin:16px 0}
 .actions{display:flex;justify-content:center;margin-top:28px}
+.to-top{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom));z-index:1000;width:52px;height:52px;border-radius:50%;background:#111;border:1px solid #333;color:#e8e8e8;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 10px 24px rgba(0,0,0,.45);opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .25s ease,visibility .25s ease,transform .25s ease,background-color .2s ease,border-color .2s ease;-webkit-tap-highlight-color:transparent}
+.to-top.visible{opacity:1;visibility:visible;transform:translateY(0)}
+.to-top:hover{background:#1a1a1a;border-color:#666}
+.to-top:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.to-top svg{width:22px;height:22px;fill:#e8e8e8;flex:none}
+@media (prefers-reduced-motion:reduce){.to-top{transition:none}}
 @media (max-width:900px){.post{padding:24px}.post-title{font-size:28px}.post-body{font-size:17px}}
-@media (max-width:600px){main{padding:16px 14px 50px}.info-card{min-width:120px}.post{padding:18px;border-radius:14px}.post-title{font-size:24px}.post-body{font-size:16px}.post-body h3{font-size:20px}.post-body h4{font-size:17px}table{font-size:14px}th,td{padding:12px 6px}.tree-box{font-size:12px;line-height:1.55;overflow:auto}}
+@media (max-width:600px){main{padding:16px 14px 50px}.info-card{min-width:120px}.post{padding:18px;border-radius:14px}.post-title{font-size:24px}.post-body{font-size:16px}.post-body h3{font-size:20px}.post-body h4{font-size:17px}table{font-size:14px}th,td{padding:12px 6px}.tree-box{font-size:12px;line-height:1.55;overflow:auto}.to-top{right:16px;bottom:calc(16px + env(safe-area-inset-bottom));width:48px;height:48px}.to-top svg{width:20px;height:20px}}
 </style>
 </head>
 <body>
@@ -575,5 +581,27 @@ ANTÔNIO PACÍFICO SARTO (1851–1919) ═══ BRIZIA MILANI (1854–1942)
     <a class="back" href="livro.html">Voltar para a página do livro</a>
   </div>
 </main>
+<button type="button" class="to-top" id="toTop" aria-label="Voltar ao topo">
+  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8l6 6-1.4 1.4L12 10.8l-4.6 4.6L6 14z"/></svg>
+</button>
+<script>
+(function(){
+  var btn=document.getElementById('toTop');
+  if(!btn)return;
+  var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var ticking=false;
+  function update(){
+    if(window.scrollY>300){btn.classList.add('visible');}else{btn.classList.remove('visible');}
+    ticking=false;
+  }
+  window.addEventListener('scroll',function(){
+    if(!ticking){window.requestAnimationFrame(update);ticking=true;}
+  },{passive:true});
+  update();
+  btn.addEventListener('click',function(){
+    window.scrollTo({top:0,behavior:reduce?'auto':'smooth'});
+  });
+})();
+</script>
 </body>
 </html>
