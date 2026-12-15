@@ -570,6 +570,7 @@ function loginErrShow(msg){ const el = $('#loginErr'); el.textContent = msg || '
 function applyUser(user){
   authUser = user;
   const nome = (user && (user.nome || user.email)) || 'Usuário';
+  // (user.nome vazio → usa o e-mail como nome de exibição)
   const ini = iniciais(nome);
   $('#navUser').style.display = 'flex';
   $('#navUserAvatar').textContent = ini;
@@ -620,11 +621,12 @@ async function loginEmailSenha(){
   try {
     const data = await apiGet({ action: 'login', email, senha });
     if (data.status === 'ok' && data.token) {
-      saveSession(data.token, { email: data.email, nome: data.nome }, data.expires);
-      applyUser(authUser);
+      const user = { email: data.email, nome: data.nome };
+      saveSession(data.token, user, data.expires);
+      applyUser(user);
       showApp();
       await carregarClientes();
-      showToast('👋 Bem-vindo, ' + ((authUser && authUser.nome) || 'ao BNZ') + '!', 'success');
+      showToast('👋 Bem-vindo, ' + ((authUser && (authUser.nome || authUser.email)) || 'ao BNZ') + '!', 'success');
     } else {
       loginErrShow(data.mensagem || 'E-mail ou senha inválidos.');
     }
@@ -639,11 +641,12 @@ async function loginGoogleToken(idToken){
   try {
     const data = await apiGet({ action: 'google', idToken });
     if (data.status === 'ok' && data.token) {
-      saveSession(data.token, { email: data.email, nome: data.nome }, data.expires);
-      applyUser(authUser);
+      const user = { email: data.email, nome: data.nome };
+      saveSession(data.token, user, data.expires);
+      applyUser(user);
       showApp();
       await carregarClientes();
-      showToast('👋 Bem-vindo, ' + ((authUser && authUser.nome) || 'ao BNZ') + '!', 'success');
+      showToast('👋 Bem-vindo, ' + ((authUser && (authUser.nome || authUser.email)) || 'ao BNZ') + '!', 'success');
     } else {
       loginErrShow(data.mensagem || 'Não foi possível entrar com o Google.');
     }
