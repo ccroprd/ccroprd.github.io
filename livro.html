@@ -39,6 +39,30 @@ h1{font-size:clamp(22px,4vw,32px);font-weight:700;margin-bottom:6px;color:#fff}
 iframe{width:100%;height:80vh;border:none;border-radius:10px;background:#111}
 footer{text-align:center;color:#555;font-size:12px;padding:24px}
 @media (max-width:600px){iframe{height:65vh}.info-card{min-width:120px}}
+/* ===== Pesquisa Inteligente no Livro ===== */
+.ai-search{margin:0 auto 26px;max-width:760px;text-align:left;background:#050505;border:1px solid #222;border-radius:14px;padding:18px;box-shadow:0 0 40px rgba(255,255,255,.03)}
+.ai-search h2{font-size:15px;font-weight:700;color:#fff;text-align:center;margin-bottom:4px}
+.ai-search .ai-hint{color:#888;font-size:12px;text-align:center;margin-bottom:14px}
+.ai-form{display:flex;gap:10px;flex-wrap:wrap}
+.ai-input{flex:1 1 280px;background:#0d0d0d;border:1px solid #262626;border-radius:8px;color:#e8e8e8;padding:11px 14px;font-size:14px;font-family:'Segoe UI',Arial,sans-serif;min-width:0}
+.ai-input::placeholder{color:#666}
+.ai-input:focus{outline:none;border-color:#666;background:#111}
+.ai-btn{display:inline-flex;align-items:center;justify-content:center;background:#111;border:1px solid #333;color:#e8e8e8;padding:11px 18px;border-radius:8px;font-size:14px;font-family:'Segoe UI',Arial,sans-serif;cursor:pointer;transition:.2s ease;white-space:nowrap}
+.ai-btn:hover:not(:disabled){background:#1a1a1a;border-color:#666;transform:translateY(-1px)}
+.ai-btn:disabled{opacity:.55;cursor:wait}
+.ai-status{display:none;color:#bbb;font-size:13px;margin-top:12px;text-align:center}
+.ai-status.visible{display:block}
+.ai-answer{display:none;margin-top:14px;background:#0d0d0d;border:1px solid #262626;border-radius:10px;padding:16px 18px;color:#d8d8d8;font-size:14.5px;line-height:1.75;text-align:left}
+.ai-answer.visible{display:block}
+.ai-answer p{margin:0 0 10px}
+.ai-answer p:last-child{margin-bottom:0}
+.ai-answer ul,.ai-answer ol{margin:0 0 10px 22px}
+.ai-answer li{margin:0 0 6px}
+.ai-answer strong{color:#fff}
+.ai-answer a{color:#fff}
+.ai-error{display:none;margin-top:14px;background:#0d0d0d;border:1px solid #333;border-radius:10px;padding:12px 16px;color:#bbb;font-size:13.5px;line-height:1.6}
+.ai-error.visible{display:block}
+@media (max-width:600px){.ai-form{flex-direction:column}.ai-btn{width:100%}}
 </style>
 </head>
 <body>
@@ -59,6 +83,17 @@ footer{text-align:center;color:#555;font-size:12px;padding:24px}
     <div class="info-card"><strong>Origem</strong>Região do Ádige, Alpes (Itália)</div>
   </div>
   <p class="description">Esta obra narra a imigração e a trajetória da família Sarto Morato, desde a região frígida e nevoenta do Ádige, nos Alpes, e às margens do rio Pó, na Itália, até sua radicação na cidade da Franca do Imperador, hoje Franca-SP, no Brasil. O livro foi desenvolvido a partir de informações reunidas para a confecção da árvore genealógica da família, com a colaboração de diversos netos, bisnetos e descendentes residentes em cidades como São Paulo, Franca, Cristais Paulista, Rifaina, São José do Rio Preto, Mogi-Guaçu, Campinas, e em Minas Gerais e Rio de Janeiro. É dedicado à memória de Antônio Pacífico Sarto Morato e Brizia Milani Sarto Morato.</p>
+  <section class="ai-search" aria-label="Pesquisa Inteligente no Livro">
+    <h2>Pesquisa Inteligente no Livro</h2>
+    <p class="ai-hint">Pergunte sobre a família e consulte diretamente o texto de <em>Peregrinações de uma Família Ítalo-Brasileira</em>.</p>
+    <form class="ai-form" id="aiForm">
+      <input class="ai-input" id="aiQuestion" type="text" autocomplete="off" maxlength="2000" placeholder="Pergunte algo sobre a família Sarto Morato ou sobre o livro (ex: Quem foram os 10 filhos?)" aria-label="Sua pergunta sobre o livro">
+      <button class="ai-btn" id="aiButton" type="submit">Pesquisar com IA</button>
+    </form>
+    <p class="ai-status" id="aiStatus" role="status" aria-live="polite">Buscando nos registros do livro...</p>
+    <div class="ai-answer" id="aiAnswer" aria-live="polite"></div>
+    <p class="ai-error" id="aiError" role="alert"></p>
+  </section>
   <div class="actions">
     <a class="analysis-btn" href="analise.html" aria-label="Abrir página de análise genealógica">Análise Genealógica</a>
   </div>
@@ -67,5 +102,119 @@ footer{text-align:center;color:#555;font-size:12px;padding:24px}
   </div>
 </main>
 <footer>&copy; 2026 — Família Sarto Morato. Todos os direitos reservados.</footer>
+<script>
+(function () {
+  // ============================================================
+  // COLE AQUI A URL DO SEU WORKER
+  // Exemplo: const WORKER_URL = 'https://peregrinacoes-assistente.seu-usuario.workers.dev';
+  // ============================================================
+  const WORKER_URL = 'https://api-livro-sarto.ccroprd.workers.dev';
+
+  const form = document.getElementById('aiForm');
+  const input = document.getElementById('aiQuestion');
+  const button = document.getElementById('aiButton');
+  const statusEl = document.getElementById('aiStatus');
+  const answerEl = document.getElementById('aiAnswer');
+  const errorEl = document.getElementById('aiError');
+
+  function escapeHtml(text) {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // Formata a resposta do Gemini: negrito, listas e parágrafos.
+  // O texto é escapado antes, então nenhuma tag vinda da resposta é executada.
+  function formatAnswer(text) {
+    var lines = String(text || '').split(/\r?\n/);
+    var html = '';
+    var inUl = false;
+    var inOl = false;
+    function closeLists() {
+      if (inUl) { html += '</ul>'; inUl = false; }
+      if (inOl) { html += '</ol>'; inOl = false; }
+    }
+    function inline(s) {
+      return escapeHtml(s)
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/__([^_]+)__/g, '<strong>$1</strong>');
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].replace(/\s+$/, '');
+      if (!line.trim()) { closeLists(); continue; }
+      var ulItem = line.match(/^\s*[-*•]\s+(.*)$/);
+      var olItem = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (ulItem) {
+        if (!inUl) { closeLists(); html += '<ul>'; inUl = true; }
+        html += '<li>' + inline(ulItem[1]) + '</li>';
+      } else if (olItem) {
+        if (!inOl) { closeLists(); html += '<ol>'; inOl = true; }
+        html += '<li>' + inline(olItem[1]) + '</li>';
+      } else {
+        closeLists();
+        html += '<p>' + inline(line.trim()) + '</p>';
+      }
+    }
+    closeLists();
+    return html || '<p>' + inline(String(text || '')) + '</p>';
+  }
+
+  function setLoading(loading) {
+    button.disabled = loading;
+    button.textContent = loading ? 'Pesquisando...' : 'Pesquisar com IA';
+    statusEl.classList.toggle('visible', loading);
+  }
+
+  function showError(message) {
+    errorEl.textContent = message;
+    errorEl.classList.add('visible');
+    answerEl.classList.remove('visible');
+    answerEl.innerHTML = '';
+  }
+
+  form.addEventListener('submit', async function (event) {
+    event.preventDefault();
+    var pergunta = input.value.trim();
+    if (!pergunta) {
+      showError('Digite uma pergunta sobre a família Sarto Morato ou sobre o livro.');
+      input.focus();
+      return;
+    }
+    if (!WORKER_URL || WORKER_URL.indexOf('api-livro-sarto.ccroprd.workers.dev') !== -1) {
+      showError('A pesquisa com IA ainda não está configurada: cole a URL do Cloudflare Worker no campo WORKER_URL deste arquivo.');
+      return;
+    }
+
+    errorEl.classList.remove('visible');
+    answerEl.classList.remove('visible');
+    answerEl.innerHTML = '';
+    setLoading(true);
+
+    try {
+      var res = await fetch(WORKER_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pergunta: pergunta })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        throw new Error(data.erro || ('O servidor respondeu com o status ' + res.status + '.'));
+      }
+      if (!data.resposta) {
+        throw new Error('O livro não mencionou esse detalhe ou a resposta veio vazia. Tente reformular a pergunta.');
+      }
+      answerEl.innerHTML = formatAnswer(data.resposta);
+      answerEl.classList.add('visible');
+    } catch (err) {
+      showError('Não foi possível buscar a resposta agora. ' + (err && err.message ? err.message : 'Verifique sua conexão e tente novamente em instantes.'));
+    } finally {
+      setLoading(false);
+    }
+  });
+})();
+</script>
 </body>
 </html>
