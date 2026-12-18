@@ -123,6 +123,9 @@ main{flex:1;max-width:1100px;margin:0 auto;width:100%;padding:var(--space-8) var
 .product-card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--color-primary),var(--color-gold));opacity:0;transition:opacity var(--transition);}
 .product-card:hover{box-shadow:var(--shadow-md);transform:translateY(-2px);border-color:var(--color-primary);}
 .product-card:hover::before{opacity:1;}
+.product-image-wrap{position:relative;aspect-ratio:1/1;background:#fff;border:1px solid var(--color-divider);border-radius:var(--radius-lg);overflow:hidden;display:flex;align-items:center;justify-content:center;}
+.product-image{position:relative;z-index:1;width:100%;height:100%;object-fit:contain;display:block;background:#fff;}
+.product-image-placeholder{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:var(--space-4);text-align:center;font-size:var(--text-xs);font-weight:600;color:var(--color-text-faint);background:var(--color-surface-offset);}
 .product-name{font-size:var(--text-base);font-weight:700;color:var(--color-text);line-height:1.4;flex:1;}
 .product-topic{font-size:10px;color:var(--color-text-faint);font-weight:500;letter-spacing:.04em;text-transform:uppercase;}
 .product-subtitle{font-size:var(--text-xs);font-style:italic;color:var(--color-text-muted);line-height:1.4;margin-top:-2px;}
@@ -165,7 +168,7 @@ main{flex:1;max-width:1100px;margin:0 auto;width:100%;padding:var(--space-8) var
 .cart-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:var(--space-4);color:var(--color-text-muted);text-align:center;padding:var(--space-8);}
 .cart-empty svg{color:var(--color-text-faint);}
 .cart-empty p{max-width:24ch;}
-.cart-item{background:var(--color-bg);border-radius:var(--radius-lg);border:1px solid var(--color-border);padding:var(--space-3) var(--space-4);display:grid;grid-template-columns:1fr auto;gap:var(--space-2);align-items:start;}
+.cart-item{background:var(--color-bg);border-radius:var(--radius-lg);border:1px solid var(--color-border);padding:var(--space-3) var(--space-4);display:grid;grid-template-columns:auto 1fr auto;gap:var(--space-2) var(--space-3);align-items:center;}
 .cart-item-name{font-size:var(--text-sm);font-weight:600;line-height:1.3;}
 .cart-item-price{font-size:var(--text-sm);font-weight:800;color:var(--color-primary);white-space:nowrap;}
 .cart-item-controls{display:flex;align-items:center;gap:var(--space-2);grid-column:1/-1;}
@@ -201,6 +204,11 @@ main{flex:1;max-width:1100px;margin:0 auto;width:100%;padding:var(--space-8) var
 .review-items{display:flex;flex-direction:column;gap:var(--space-3);}
 .review-item{display:flex;justify-content:space-between;align-items:center;padding:var(--space-3) 0;border-bottom:1px solid var(--color-divider);gap:var(--space-3);}
 .review-item:last-child{border-bottom:none;}
+.item-thumb{position:relative;width:56px;height:56px;flex:0 0 56px;background:#fff;border:1px solid var(--color-divider);border-radius:var(--radius-md);overflow:hidden;}
+.item-thumb img{position:relative;z-index:1;width:100%;height:100%;object-fit:contain;display:block;background:#fff;}
+.item-thumb-placeholder{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-style:italic;font-size:var(--text-lg);color:var(--color-text-faint);background:var(--color-surface-offset);}
+.cart-item .item-thumb{width:48px;height:48px;flex-basis:48px;grid-row:span 1;}
+@media(max-width:520px){.item-thumb{width:44px;height:44px;flex-basis:44px;}}
 .review-item-name{font-size:var(--text-sm);font-weight:600;flex:1;}
 .review-item-qty{font-size:var(--text-xs);color:var(--color-text-muted);white-space:nowrap;}
 .review-item-price{font-size:var(--text-sm);font-weight:800;color:var(--color-primary);white-space:nowrap;}
@@ -553,6 +561,55 @@ function toggleSidebar() {
 }
 function filterProducts() { renderProducts(); }
 
+
+// ============================================================
+// IMAGEM E PREÇO (formatos vindos da planilha)
+// ============================================================
+function normalizarImagemUrl(valor) {
+  if (!valor) return '';
+  let url = String(valor).trim();
+  // Aceita celula com formula =IMAGE("https://...") ou =HYPERLINK("https://...";"...")
+  if (url.startsWith('=')) {
+    const m = url.match(/https?:\/\/[^"')\s]+/i);
+    url = m ? m[0] : '';
+  }
+  if (url.startsWith('//')) url = 'https:' + url;
+  // Link de compartilhamento do Google Drive nao e link direto de imagem:
+  // converte para a miniatura publica do arquivo.
+  const driveFile = url.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
+  const driveId = url.match(/drive\.google\.com\/(?:open|uc)\?[^#]*\bid=([^&]+)/i);
+  const id = driveFile ? driveFile[1] : (driveId ? driveId[1] : '');
+  if (id) return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w1000';
+  return url;
+}
+function escapeAttr(valor) {
+  return String(valor == null ? '' : valor)
+    .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+// A planilha devolve preco como texto brasileiro ("80,50", "1.169,00").
+// parsePreco("80,50") viraria 80, entao convertemos antes de calcular.
+function parsePreco(valor) {
+  if (typeof valor === 'number') return valor;
+  let texto = String(valor == null ? '' : valor).trim().replace(/R\$\s*/gi, '').replace(/\s/g, '');
+  if (texto.includes(',')) texto = texto.replace(/\./g, '').replace(',', '.');
+  const numero = parseFloat(texto);
+  return isNaN(numero) ? 0 : numero;
+}
+// Miniatura pequena do produto (itens do orcamento e carrinho).
+// Sem foto na planilha, mostra a inicial do nome no lugar.
+function thumbProdutoHtml(p) {
+  const url = normalizarImagemUrl(p.imagemUrl || p.imagem || p.ImagemUrl || p.urlImagem || '');
+  const inicial = escapeAttr((p.nome || '?').trim().charAt(0).toUpperCase() || '?');
+  const img = url
+    ? `<img src="${escapeAttr(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">`
+    : '';
+  return `<span class="item-thumb"><span class="item-thumb-placeholder">${inicial}</span>${img}</span>`;
+}
+function formatarPreco(valor) {
+  return Number(valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 // ============================================================
 // PRODUCTS
 // ============================================================
@@ -574,10 +631,15 @@ function renderProducts(list) {
     const idx = PRODUCTS.indexOf(p);
     const inCart = !!cart[p.id];
     const qty = cart[p.id] ? cart[p.id].qty : 1;
-    const prof = parseFloat(p.precoProfissional) || 0;
-    const cli = parseFloat(p.precoClienteFinal) || 0;
+    const prof = parsePreco(p.precoProfissional) || 0;
+    const cli = parsePreco(p.precoClienteFinal) || 0;
     const disc = cli > prof && prof > 0 ? Math.round((1 - prof/cli)*100) : 0;
+    const imagemUrl = normalizarImagemUrl(p.imagemUrl || p.imagem || p.ImagemUrl || p.urlImagem || '');
+    const imagemHtml = imagemUrl
+      ? `<div class="product-image-wrap"><span class="product-image-placeholder">Imagem indisponível</span><img class="product-image" src="${escapeAttr(imagemUrl)}" alt="${escapeAttr(p.nome)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'"></div>`
+      : `<div class="product-image-wrap"><span class="product-image-placeholder">Sem imagem</span></div>`;
     return `<div class="product-card">
+      ${imagemHtml}
       <div>
         <div class="product-topic">${p.categoria}</div>
         <div class="product-name">${p.nome}</div>
@@ -585,10 +647,10 @@ function renderProducts(list) {
       </div>
       <div class="product-pricing">
         <div class="price-prof-label">💼 Preço Profissional</div>
-        <div class="price-prof">R$ ${prof.toFixed(2).replace('.',',')}</div>
+        <div class="price-prof">R$ ${formatarPreco(prof)}</div>
         <div class="price-client-wrap">
           <span class="price-client-label">Cliente Final:</span>
-          <span class="price-client">R$ ${cli.toFixed(2).replace('.',',')}</span>
+          <span class="price-client">R$ ${formatarPreco(cli)}</span>
           ${disc > 0 ? `<span class="price-discount">-${disc}%</span>` : ''}
         </div>
       </div>
@@ -644,10 +706,10 @@ function toggleCart_item(idx) {
 }
 function updateCartUI() {
   const items = Object.values(cart);
-  const total = items.reduce((s,i) => s + parseFloat(i.product.precoProfissional)*i.qty, 0);
+  const total = items.reduce((s,i) => s + parsePreco(i.product.precoProfissional)*i.qty, 0);
   const count = items.reduce((s,i) => s + i.qty, 0);
   document.getElementById('cartBadge').textContent = count;
-  document.getElementById('cartTotal').textContent = 'R$ ' + total.toFixed(2).replace('.',',');
+  document.getElementById('cartTotal').textContent = 'R$ ' + formatarPreco(total);
   document.getElementById('btnFinalizar').disabled = items.length === 0;
   const list = document.getElementById('cartItemsList');
   if (!items.length) {
@@ -656,10 +718,11 @@ function updateCartUI() {
   }
   list.innerHTML = items.map(item => {
     const p = item.product;
-    const sub = (parseFloat(p.precoProfissional)*item.qty).toFixed(2).replace('.',',');
+    const sub = formatarPreco(parsePreco(p.precoProfissional)*item.qty);
     return `<div class="cart-item">
+      ${thumbProdutoHtml(p)}
       <span class="cart-item-name">${p.nome}</span>
-      <span class="cart-item-price">R$ ${parseFloat(p.precoProfissional).toFixed(2).replace('.',',')}</span>
+      <span class="cart-item-price">R$ ${formatarPreco(parsePreco(p.precoProfissional))}</span>
       <div class="cart-item-controls">
         <button class="cart-item-qty-btn" onclick="cartChangeQty('${p.id}',-1)">−</button>
         <span class="cart-item-qty">${item.qty}</span>
@@ -703,7 +766,7 @@ function toggleCart() {
 // ============================================================
 function renderOrcamento() {
   const items = Object.values(cart);
-  const total = items.reduce((s,i) => s + parseFloat(i.product.precoProfissional)*i.qty, 0);
+  const total = items.reduce((s,i) => s + parsePreco(i.product.precoProfissional)*i.qty, 0);
   // Sincroniza campos da tela 1 → tela 3
   const nome1 = document.getElementById('nomeCliente').value;
   const fone1 = document.getElementById('foneCliente').value;
@@ -718,8 +781,9 @@ function renderOrcamento() {
   } else {
     orcaEl.innerHTML = items.map(item => {
       const p = item.product;
-      const sub = (parseFloat(p.precoProfissional)*item.qty).toFixed(2).replace('.',',');
+      const sub = formatarPreco(parsePreco(p.precoProfissional)*item.qty);
       return `<div class="review-item" id="ri-${p.id}">
+        ${thumbProdutoHtml(p)}
         <span class="review-item-name">${p.nome}</span>
         <span class="review-item-qty">${item.qty}x</span>
         <span class="review-item-price">R$ ${sub}</span>
@@ -731,11 +795,11 @@ function renderOrcamento() {
   }
   // Summary
   document.getElementById('orcaSummaryRows').innerHTML = items.map(item => {
-    const sub = (parseFloat(item.product.precoProfissional)*item.qty).toFixed(2).replace('.',',');
+    const sub = formatarPreco(parsePreco(item.product.precoProfissional)*item.qty);
     const nm = item.product.nome;
     return `<div class="summary-row"><span>${item.qty}x ${nm.slice(0,26)}${nm.length>26?'…':''}</span><span>R$ ${sub}</span></div>`;
   }).join('');
-  document.getElementById('orcaTotal').textContent = 'R$ ' + total.toFixed(2).replace('.',',');
+  document.getElementById('orcaTotal').textContent = 'R$ ' + formatarPreco(total);
 }
 function removeOrcaItem(id) {
   const el = document.getElementById('ri-' + id);
@@ -769,7 +833,7 @@ function limparOrcamento() {
 function montarTextoOrcamento() {
   const items = Object.values(cart);
   if (!items.length) return null;
-  const total = items.reduce((s,i) => s + parseFloat(i.product.precoProfissional)*i.qty, 0);
+  const total = items.reduce((s,i) => s + parsePreco(i.product.precoProfissional)*i.qty, 0);
   const nome = document.getElementById('orcaNome').value.trim();
   const fone = document.getElementById('orcaFone').value.trim();
   const obs  = document.getElementById('orcaObs').value.trim();
@@ -782,10 +846,10 @@ function montarTextoOrcamento() {
   if (obs)  msg += `📝 Obs: ${obs}\n`;
   msg += '\n🛒 *ITENS*\n';
   items.forEach(item => {
-    const sub = (parseFloat(item.product.precoProfissional)*item.qty).toFixed(2).replace('.',',');
+    const sub = formatarPreco(parsePreco(item.product.precoProfissional)*item.qty);
     msg += `• ${item.qty}x ${item.product.nome} — R$ ${sub}\n`;
   });
-  msg += `\n💰 *TOTAL PROFISSIONAL: R$ ${total.toFixed(2).replace('.',',')}*\n`;
+  msg += `\n💰 *TOTAL PROFISSIONAL: R$ ${formatarPreco(total)}*\n`;
   return msg;
 }
 function enviarOrcamentoWhatsApp() {
