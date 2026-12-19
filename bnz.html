@@ -619,6 +619,7 @@ main{flex:1;max-width:1100px;margin:0 auto;width:100%;padding:var(--space-8) var
         <button type="submit" class="btn-copy-main btn-login-main" id="btnAtivar2fa">Ativar verificação em duas etapas</button>
       </form>
       <button type="button" class="login-back" id="btnTentarCadastro2fa" style="display:none">Já verifiquei meu e-mail — tentar de novo</button>
+      <button type="button" class="login-back" id="btnReenviarVerificacao" style="display:none">Reenviar e-mail de verificação</button>
       <button type="button" class="login-back" data-bnz-cancelar>Cancelar e voltar</button>
     </div>
 
@@ -1102,7 +1103,8 @@ function apiGet(params){
   });
 }
 async function apiAuthed(params){
-  const data = await apiGet(Object.assign({}, params, { token: authToken }));
+  const idToken = window.__bnzGetIdToken ? await window.__bnzGetIdToken() : '';
+  const data = await apiGet(Object.assign({}, params, { token: authToken, idToken }));
   if (data && data.status === 'unauthorized') { expireSession(); throw new Error('unauthorized'); }
   return data;
 }
@@ -1144,11 +1146,7 @@ function montarEndereco(c){
 }
 async function carregarClientes(){
   if (loading) return;
-  if (!authToken) {
-    $('#searchHint').textContent = 'Sessão da planilha não conectada.';
-    showState('error', 'Não foi possível conectar à planilha de clientes. Confira se o e-mail/senha do BNZ são os mesmos do login e tente entrar de novo.');
-    return;
-  }
+  // Sem token legado tambem tenta: o servidor endurecido aceita so o idToken.
   loading = true;
   const hint = $('#searchHint'), btn = $('#btnBuscar');
   btn.disabled = true;
@@ -1255,10 +1253,7 @@ async function bnzConectarPlanilha(email, senha){
   }
   return false;
 }
-function bnzRetryClientes(){
-  if (authToken) { carregarClientes(); return; }
-  if (window.__bnzForcarLogout) window.__bnzForcarLogout('A sessão da planilha não está conectada. Entre de novo para reconectar.');
-}
+function bnzRetryClientes(){ carregarClientes(); }
 
 // Navegacao SPA entre as 3 views (sem recarregar a pagina)
 const BNZ_VIEWS = { clientes: 'Clientes', cadastro: 'Cadastro', orcamento: 'Orçamento' };
@@ -1284,15 +1279,15 @@ window.__bnzAposLogin = async function(user, credenciais){
   showView('clientes');
   // Produtos do orcamento carregam em segundo plano (consulta a planilha)
   if (window.__bnzCarregarProdutos) window.__bnzCarregarProdutos();
-  let conectado = false;
+  // Ponte legada (token do Apps Script antigo): opcional durante a transicao.
+  // Com o servidor endurecido, o idToken do Firebase basta.
   try {
-    conectado = await bnzConectarPlanilha(credenciais && credenciais.email, credenciais && credenciais.senha);
+    await bnzConectarPlanilha(credenciais && credenciais.email, credenciais && credenciais.senha);
   } catch (e) { console.error(e); }
-  if (conectado) {
-    await carregarClientes();
-  } else {
+  await carregarClientes();
+  if (!loaded) {
     $('#searchHint').textContent = 'Sessão da planilha não conectada.';
-    showState('error', 'Você entrou no BNZ, mas a planilha de clientes não aceitou o mesmo e-mail/senha. Confira se o cadastro no Apps Script usa as mesmas credenciais do Firebase e entre de novo.');
+    showState('error', 'Você entrou no BNZ, mas a planilha de clientes não liberou o acesso. Confira se seu e-mail está na lista de permitidos do Apps Script (EMAILS_PERMITIDOS) e tente de novo.');
   }
   showToast('👋 Bem-vindo, ' + ((authUser && (authUser.nome || authUser.displayName || authUser.email)) || 'ao BNZ') + '!', 'success');
 };
@@ -1321,7 +1316,7 @@ function logout(){
 window.__bnzClienteCadastrado = function(){
   showToast('✅ Cliente cadastrado! Atualizando a lista…', 'success');
   // pequeno respiro para a linha nova aparecer na planilha antes de reler
-  setTimeout(() => { if (authToken) carregarClientes(); }, 2500);
+  setTimeout(() => { carregarClientes(); }, 2500);
 };
 
 // ============================================================
@@ -1634,7 +1629,8 @@ async function carregarProdutos() {
   errEl.style.display = 'none';
   retryBtn.style.display = 'none';
   try {
-    const resp = await fetch(APPS_SCRIPT_URL + '?action=getProdutos', { cache: 'no-store' });
+    const idToken = window.__bnzGetIdToken ? await window.__bnzGetIdToken() : '';
+    const resp = await fetch(APPS_SCRIPT_URL + '?action=getProdutos&idToken=' + encodeURIComponent(idToken), { cache: 'no-store' });
     const json = await resp.json();
     if (json.status !== 'ok') throw new Error(json.mensagem || 'Erro desconhecido');
     const grupos = {};
@@ -2067,7 +2063,7 @@ window.__bnzResetOrcamento = function(){
 /* ======================= CONFIGURAÇÃO ======================= */
 const CONFIG = {
   SHEETS_URL: 'https://script.google.com/macros/s/AKfycbyh1o5th_ILhB6g4Rd0Jn6-tikN9BvYwtsNAi1WTFlMLKNAPKcj9v6ljHKodC5TKmnFFg/exec',   // cole aqui a URL do Web App do Apps Script (veja o passo a passo no arquivo .md)
-  SHEET_GVIZ_URL: 'https://docs.google.com/spreadsheets/d/15_lq__VulaIFyMuiyAGAegSUXODJgi0DO6dvrsd74-s/gviz/tq?tqx=out:json',
+  SHEET_GVIZ_URL: '', // desativado: planilha restrita; dados vem do checkCpf com token Firebase
   BRAND: 'Cadastro de Clientes',
   LOGO_URL: ''      // ex.: 'logo.png'
 };
@@ -2322,7 +2318,7 @@ function advance(s){
 let cpfCheckSeq = 0;
 function showCpfFound(el, html, cls){ const f = $('#found-cpf', el); if (!f) return; f.className = 'found show ' + (cls || ''); f.innerHTML = html; }
 function hideCpfFound(el){ const f = $('#found-cpf', el); if (f){ f.className = 'found'; f.innerHTML = ''; } }
-function fetchExistingData(cpf){ /* busca os dados atuais da linha direto da planilha (gviz via script, interceptando o setResponse; funciona mesmo com o Apps Script antigo) */
+function fetchExistingData(cpf){ if (!CONFIG.SHEET_GVIZ_URL) return Promise.resolve(null); /* busca os dados atuais da linha direto da planilha (gviz via script, interceptando o setResponse; funciona mesmo com o Apps Script antigo) */
   const d = digits(cpf); if (!d) return Promise.resolve(null);
   const applyRow = row => {
     if (!row || !row.c) return null;
@@ -2392,7 +2388,7 @@ function fmtSheetDate(v){
   const d2 = new Date(s); if (!isNaN(d2.getTime())) return ('0' + d2.getDate()).slice(-2) + '/' + ('0' + (d2.getMonth() + 1)).slice(-2) + '/' + d2.getFullYear();
   return s;
 }
-function checkCpfRemote(cpf){
+async function checkCpfRemote(cpf){ const idToken = window.__bnzGetIdToken ? await window.__bnzGetIdToken() : '';
   return new Promise((resolve, reject) => {
     if (!CONFIG.SHEETS_URL) return resolve({ exists:false, demo:true });
     const cb = '__cpfCb' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
@@ -2403,7 +2399,7 @@ function checkCpfRemote(cpf){
     window[cb] = data => { if (done) return; done = true; clearTimeout(timer); cleanup(); resolve(data || { exists:false }); };
     script.onerror = () => { if (done) return; done = true; clearTimeout(timer); cleanup(); reject(new Error('network')); };
     script.src = CONFIG.SHEETS_URL + (CONFIG.SHEETS_URL.includes('?') ? '&' : '?') +
-      'action=checkCpf&cpf=' + encodeURIComponent(digits(cpf)) + '&callback=' + cb;
+      'action=checkCpf&cpf=' + encodeURIComponent(digits(cpf)) + '&idToken=' + encodeURIComponent(idToken) + '&callback=' + cb;
     document.head.appendChild(script);
   });
 }
@@ -2416,6 +2412,7 @@ async function checkCpfAndAdvance(s, el, v){
     const data = await checkCpfRemote(v);
     if (seq !== cpfCheckSeq || STEPS[cur] !== s){ if (btn) btn.disabled = false; return; }
     if (btn) btn.disabled = false;
+    if (data && data.status === 'unauthorized'){ hideCpfFound(el); setErr(el, 'Sua sessão expirou ou seu e-mail não está autorizado. Saia e entre de novo no BNZ.'); return; }
     if (data && data.exists){
       cpfDup = true; updateMode = false; updateRow = data.row || null;
       existingData = (data.data && typeof data.data === 'object') ? data.data : null;
@@ -2510,6 +2507,21 @@ function buildReview(){
   $('#review').innerHTML = LABELS.map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(A[k] || '')}</dd><button type="button" data-act="edit" data-k="${EDIT_TO[k] || k}">Editar</button></div>`).join('');
   setErr(slides[cur], '');
 }
+function authCheckRemote(idToken){
+  return new Promise(resolve => {
+    if (!CONFIG.SHEETS_URL) return resolve(true);
+    const cb = '__authCb' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+    const script = document.createElement('script');
+    let done = false;
+    const finish = v => { if (!done){ done = true; try { delete window[cb]; } catch (e) {} script.remove(); resolve(v); } };
+    const timer = setTimeout(() => finish(false), 10000);
+    window[cb] = data => { clearTimeout(timer); finish(!!(data && data.status === 'ok')); };
+    script.onerror = () => { clearTimeout(timer); finish(false); };
+    script.src = CONFIG.SHEETS_URL + (CONFIG.SHEETS_URL.includes('?') ? '&' : '?') +
+      'action=authCheck&idToken=' + encodeURIComponent(idToken || '') + '&callback=' + cb;
+    document.head.appendChild(script);
+  });
+}
 async function send(){
   if (busy) return; busy = true;
   const btn = $('#send'), err = $('#send-err'); btn.disabled = true; btn.firstChild.textContent = 'Enviando… '; err.textContent = '';
@@ -2524,6 +2536,13 @@ async function send(){
       /* POST write-only em no-cors: o Apps Script nao envia header CORS,
          entao nao tentamos ler a resposta (a verificacao de duplicidade
          feita no servidor usa o __update enviado acima). */
+      const idToken = window.__bnzGetIdToken ? await window.__bnzGetIdToken() : '';
+      if (!(await authCheckRemote(idToken))){
+        busy = false; btn.disabled = false; btn.firstChild.textContent = 'Enviar ';
+        err.textContent = 'Sua sessão expirou ou seu e-mail não está autorizado. Saia e entre de novo no BNZ para enviar.';
+        return;
+      }
+      sheetRow['__idToken'] = idToken;
       await fetch(CONFIG.SHEETS_URL, { method:'POST', mode:'no-cors', body:new URLSearchParams(sheetRow) });
     }
     else {
@@ -2721,15 +2740,34 @@ function bloquear(msg) {
 }
 
 // Primeiro acesso: cadastra o Authenticator (QR Code + chave + codigo)
+// O Firebase so gera o segredo TOTP com o e-mail verificado: sem isso,
+// o QR Code nem nasce. Entao conferimos antes e guiamos a verificacao.
 async function iniciarCadastro2fa(user) {
   mostrarEtapa('loginStepCadastro2fa');
   if (cadastro2faUid === user.uid && totpSecret) return;
   cadastro2faUid = user.uid;
   totpSecret = null;
   $id('btnTentarCadastro2fa').style.display = 'none';
+  $id('btnReenviarVerificacao').style.display = 'none';
   $id('totpQrBox').textContent = 'Gerando QR Code…';
   $id('totpSecretKey').textContent = '—';
   erroLogin('');
+  if (!user.emailVerified) {
+    cadastro2faUid = null;
+    $id('totpQrBox').textContent = 'O QR Code aparece depois que você confirmar seu e-mail.';
+    $id('btnTentarCadastro2fa').style.display = 'block';
+    $id('btnReenviarVerificacao').style.display = 'block';
+    let jaEnviado = false;
+    try { jaEnviado = sessionStorage.getItem('bnzVerifEnviado') === user.uid; } catch (e) {}
+    if (!jaEnviado) {
+      try {
+        await sendEmailVerification(user);
+        try { sessionStorage.setItem('bnzVerifEnviado', user.uid); } catch (e) {}
+      } catch (e) { console.warn(e); }
+    }
+    erroLogin('Falta confirmar seu e-mail (' + (user.email || '') + '). Enviamos um link de verificação para ele — confira também o spam/lixo eletrônico, clique no link e depois toque em "Já verifiquei meu e-mail — tentar de novo".');
+    return;
+  }
   try {
     const session = await multiFactor(user).getSession();
     totpSecret = await TotpMultiFactorGenerator.generateSecret(session);
@@ -2749,6 +2787,7 @@ async function iniciarCadastro2fa(user) {
     if (e && e.code === 'auth/unverified-email') {
       try { await sendEmailVerification(user); } catch (e2) { console.warn(e2); }
       $id('btnTentarCadastro2fa').style.display = 'block';
+      $id('btnReenviarVerificacao').style.display = 'block';
     }
     erroLogin(traduzErro(e));
   }
@@ -2813,6 +2852,15 @@ $id('formCadastro2fa').addEventListener('submit', async ev => {
     totpSecret = null;
     cadastro2faUid = null;
     $id('totpCodeCadastro').value = '';
+    // O token emitido antes do cadastro nao prova o 2FA: forca um novo e confere a claim.
+    // Sem a claim, o servidor endurecido negaria — entao pede um novo login completo.
+    const resultado = await user.getIdTokenResult(true);
+    if (resultado.signInSecondFactor !== 'totp') {
+      pendingCreds = null;
+      mensagemAoSair = 'Verificação em duas etapas ativada! Entre de novo com e-mail, senha e o código do autenticador para concluir.';
+      await signOut(auth);
+      return;
+    }
     await desbloquear(user);
   } catch (e) {
     console.error(e);
@@ -2864,9 +2912,31 @@ $id('btnTentarCadastro2fa').addEventListener('click', async () => {
   const user = auth.currentUser;
   if (!user) { mostrarEtapa('loginStepCredenciais'); return; }
   try { await user.reload(); } catch (e) { console.warn(e); }
+  if (!auth.currentUser.emailVerified) {
+    erroLogin('Ainda não consta como verificado. Abra o link que enviamos para ' + (user.email || 'seu e-mail') + ' (confira o spam) e tente de novo. Se não chegou, toque em "Reenviar e-mail de verificação".');
+    return;
+  }
   cadastro2faUid = null;
   totpSecret = null;
   iniciarCadastro2fa(auth.currentUser);
+});
+
+// Reenviar o link de verificacao (com respiro para nao cair em spam do Firebase)
+$id('btnReenviarVerificacao').addEventListener('click', async () => {
+  const user = auth.currentUser;
+  if (!user) { mostrarEtapa('loginStepCredenciais'); return; }
+  const btn = $id('btnReenviarVerificacao');
+  btn.disabled = true;
+  try {
+    await sendEmailVerification(user);
+    try { sessionStorage.setItem('bnzVerifEnviado', user.uid); } catch (e) {}
+    erroLogin('Link reenviado para ' + (user.email || 'seu e-mail') + '. Confira a caixa de entrada e o spam, clique no link e depois em "Já verifiquei meu e-mail — tentar de novo".');
+  } catch (e) {
+    console.warn(e);
+    erroLogin(traduzErro(e));
+  } finally {
+    setTimeout(() => { btn.disabled = false; }, 30000);
+  }
 });
 
 // Cancelar nas etapas de 2FA: encerra a sessao parcial e volta ao login
@@ -2882,6 +2952,13 @@ document.querySelectorAll('[data-bnz-cancelar]').forEach(btn => {
     if (auth.currentUser) { try { await signOut(auth); } catch (e) { console.warn(e); } }
   });
 });
+
+// ID token atual para os Apps Script (renova sozinho quando vence)
+window.__bnzGetIdToken = async function (forceRefresh) {
+  if (!auth.currentUser) return '';
+  try { return await auth.currentUser.getIdToken(!!forceRefresh); }
+  catch (e) { console.warn(e); return ''; }
+};
 
 // Botao "Sair" do menu e saida forcada (sessao da planilha vencida)
 window.__bnzLogout = async function () {
