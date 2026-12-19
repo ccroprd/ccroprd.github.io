@@ -559,6 +559,10 @@ main{flex:1;max-width:1100px;margin:0 auto;width:100%;padding:var(--space-8) var
 .hint-row{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap;}
 .btn-atualizar{margin-top:var(--space-3);background:var(--color-surface-offset);color:var(--color-text);border:1.5px solid var(--color-border);border-radius:var(--radius-full);padding:var(--space-1) var(--space-4);font-weight:700;font-size:var(--text-xs);display:inline-flex;align-items:center;gap:var(--space-1);}
 .btn-atualizar:hover{background:var(--color-divider);}
+.btn-excluir{width:100%;margin-top:var(--space-3);background:transparent;color:#dc2626;border:1.5px solid #fca5a5;border-radius:var(--radius-md);padding:var(--space-3) var(--space-4);font-weight:700;font-size:var(--text-sm);display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);cursor:pointer;}
+.btn-excluir:hover{background:#fef2f2;border-color:#dc2626;}
+.btn-excluir:disabled{opacity:.55;cursor:wait;}
+[data-theme="dark"] .btn-excluir:hover{background:rgba(220,38,38,.14);}
 .login-step{display:none;}
 .login-step.active{display:block;}
 .login-card form{margin:0;}
@@ -950,6 +954,7 @@ body{background:linear-gradient(180deg,#f4f8fd 0%,var(--color-bg) 320px);}
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           Nova Busca
         </button>
+        <button type="button" class="btn-excluir" id="btnExcluir" onclick="excluirClienteAtual()">🗑 Excluir cadastro</button>
       </div>
     </div>
   </div>
@@ -1300,6 +1305,7 @@ function normalizeClient(raw){
   c.nascimento = raw.nascimento ? fmtSheetDate(raw.nascimento) : '';
   c.numero = raw.numero && /^\d+(\.0+)?$/.test(String(raw.numero).trim()) ? String(parseInt(raw.numero, 10)) : (raw.numero || '');
   c.redeSocial = String(raw.redeSocial || raw.rede_social || raw['rede social'] || raw['Rede Social'] || '').trim();
+  c._row = raw._row || null;
   c.uf = fmtUF(raw.estado);
   c.enderecoCompleto = montarEndereco(c);
   return c;
@@ -1705,6 +1711,33 @@ function abrirWhatsApp(){
   if (!d) { showToast('⚠️ Cliente sem WhatsApp cadastrado'); return; }
   if (d.length <= 11) d = '55' + d;
   window.open(`https://wa.me/${d}?text=${encodeURIComponent(msg)}`, '_blank');
+}
+// ============================================================
+async function excluirClienteAtual(){
+  if (!selected) { showToast('⚠️ Selecione um cliente primeiro'); return; }
+  const nome = selected.nome || 'este cliente';
+  if (!selected._row) { showToast('⚠️ Atualize a lista antes de excluir.'); return; }
+  const ok = confirm('Excluir o cadastro de ' + nome + (selected.cpf ? ' (CPF ' + selected.cpf + ')' : '') +
+    '?\n\nA linha será apagada da planilha. Essa ação não tem desfazer.');
+  if (!ok) return;
+  const btn = $('#btnExcluir');
+  if (btn) { btn.disabled = true; btn.textContent = 'Excluindo…'; }
+  try {
+    const data = await apiAuthed({ action: 'excluirCliente', row: selected._row,
+      cpf: selected.cpfDigits || selected.cpf || '' });
+    if (!data || data.status !== 'ok' || !data.excluido) {
+      throw new Error((data && data.mensagem) || 'o servidor não confirmou a exclusão');
+    }
+    selected = null;
+    $('#detailWrap').style.display = 'none';
+    await carregarClientes();
+    showToast('🗑 Cadastro de ' + nome + ' excluído.', 'success');
+  } catch (e) {
+    console.error(e);
+    showToast('⚠️ Não foi possível excluir: ' + ((e && e.message) || e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🗑 Excluir cadastro'; }
+  }
 }
 // ============================================================
 // TOAST (mesmo do orca.html)
