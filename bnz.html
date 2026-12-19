@@ -1105,7 +1105,7 @@ function apiGet(params){
 async function apiAuthed(params){
   const idToken = window.__bnzGetIdToken ? await window.__bnzGetIdToken() : '';
   const data = await apiGet(Object.assign({}, params, { token: authToken, idToken }));
-  if (data && data.status === 'unauthorized') { throw new Error('unauthorized'); }
+  if (data && data.status === 'unauthorized') { throw new Error('unauthorized:' + (data.motivo || '')); }
   return data;
 }
 function parseClientes(list){
@@ -1154,7 +1154,7 @@ async function carregarClientes(){
   showState('loading', 'Carregando clientes…');
   try {
     const data = await apiAuthed({ action: 'clientes' });
-    if (data.status === 'unauthorized') throw new Error('unauthorized');
+    if (data.status === 'unauthorized') throw new Error('unauthorized:' + (data.motivo || ''));
     if (data.status !== 'ok') throw new Error(data.mensagem || 'erro');
     CLIENTS = parseClientes(data.clientes);
     loaded = true;
@@ -1167,9 +1167,11 @@ async function carregarClientes(){
     const term = $('#searchInput').value.trim();
     if (term) buscar();
   } catch (e) {
-    if (e && e.message === 'unauthorized') {
-      hint.textContent = 'A planilha de clientes não liberou o acesso.';
-      showState('error', 'Você está logado, mas a planilha de clientes recusou o acesso. Se o Apps Script já foi atualizado, confira se seu e-mail está em EMAILS_PERMITIDOS; se ainda é o servidor antigo, o e-mail/senha do BNZ precisam ser os mesmos do Firebase. Depois toque em Atualizar lista ou saia e entre de novo.');
+    if (e && e.message && e.message.indexOf('unauthorized') === 0) {
+      var motivo = e.message.split(':')[1] || '';
+      window.__bnzUltimoMotivo = motivo;
+      hint.textContent = 'A planilha de clientes não liberou o acesso.' + (motivo ? ' Motivo: ' + motivo : '');
+      showState('error', 'Você está logado, mas a planilha de clientes recusou o acesso.' + (motivo ? ' Motivo informado pelo servidor: ' + motivo + '.' : '') + ' Toque em Atualizar lista ou saia e entre de novo.');
       return;
     }
     console.error(e);
@@ -1291,7 +1293,7 @@ window.__bnzAposLogin = async function(user, credenciais){
   await carregarClientes();
   if (!loaded) {
     $('#searchHint').textContent = 'Sessão da planilha não conectada.';
-    showState('error', 'Você entrou no BNZ, mas a planilha de clientes não liberou o acesso. Se o Apps Script já foi atualizado, confira se seu e-mail está em EMAILS_PERMITIDOS; se ainda é o servidor antigo, o e-mail/senha do BNZ precisam ser os mesmos do Firebase.');
+    showState('error', 'Você entrou no BNZ, mas a planilha de clientes não liberou o acesso.' + (window.__bnzUltimoMotivo ? ' Motivo informado pelo servidor: ' + window.__bnzUltimoMotivo + '.' : ''));
   }
   showToast('👋 Bem-vindo, ' + ((authUser && (authUser.nome || authUser.displayName || authUser.email)) || 'ao BNZ') + '!', 'success');
 };
