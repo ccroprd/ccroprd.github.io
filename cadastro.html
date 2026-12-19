@@ -409,7 +409,7 @@ function back(){ if (cur > 0 && STEPS[cur].type !== 'done'){ editing = false; go
 
 function onEnter(s){
   const el = slides[cur];
-  if (s.type === 'text' || s.type === 'cep'){ const inp = $('input', el); if (A[s.key] !== undefined && !inp.value) inp.value = A[s.key]; }
+  if (s.type === 'text' || s.type === 'cep'){ const inp = $('input', el); if (A[s.key] !== undefined) inp.value = A[s.key]; inp.readOnly = !!(publicUpdate && (s.key === 'cpf' || s.key === 'nascimento')); }
   if (s.type === 'choice'){ $$('.opt', el).forEach(o => { const on = o.dataset.v === A[s.key]; o.classList.toggle('sel', on); o.setAttribute('aria-checked', on); }); }
   if (s.type === 'address'){
     if (addrFor !== A.cep){
@@ -423,7 +423,7 @@ function onEnter(s){
   if (s.key === 'numero'){ const a = [A.endereco, A.bairro].filter(Boolean).join(', '); $('.hint', el) || el.querySelector('h2').insertAdjacentHTML('afterend', '<p class="hint"></p>'); $('.hint', el).textContent = a ? `${a} – ${A.cidade}/${A.estado}` : ''; }
   if (s.type === 'review'){
     const k = $('#review-kicker'), t = $('#review-title'), hh = $('#review-hint');
-    if (publicUpdate){ if (k) k.innerHTML = ICON.check + ' Atualização de cadastro'; if (t) t.innerHTML = 'Atualize os seus <b>DADOS</b>'; if (hh) hh.textContent = 'Confira os dados e envie. Para confirmar que é você, a data de nascimento precisa ser a mesma do cadastro.'; }
+    if (publicUpdate){ if (k) k.innerHTML = ICON.check + ' Atualização de cadastro'; if (t) t.innerHTML = 'Atualize os seus <b>DADOS</b>'; if (hh) hh.textContent = 'Seus dados atuais estão preenchidos. Altere só o que mudou (toque em Editar) e envie. CPF e data de nascimento não podem ser alterados aqui — para corrigir, fale com nossa equipe.'; }
     else if (updateMode){ if (k) k.innerHTML = ICON.check + ' Cadastro encontrado'; if (t) t.innerHTML = 'Atualize os seus <b>DADOS</b>'; if (hh) hh.textContent = 'Seus dados já estão preenchidos. Corrija o que mudou e envie.'; }
     else { if (k) k.innerHTML = ICON.check + ' Quase lá'; if (t) t.innerHTML = 'Confira os seus <b>DADOS</b>'; if (hh) hh.textContent = 'Se estiver tudo certo, é só enviar.'; }
     buildReview();
@@ -458,6 +458,7 @@ function next(){
   if (msg) return setErr(el, msg);
   if (s.norm) v = s.norm(v);
   A[s.key] = v;
+  if (s.key === 'cpf' && publicUpdate){ setErr(el, ''); return go(IDX('review')); } /* ja verificado: nao recheca */
   if (s.key === 'cpf') return checkCpfAndAdvance(s, el, v);
   setErr(el, ''); advance(s);
 }
@@ -560,6 +561,37 @@ function checkCpfRemote(cpf){
     document.head.appendChild(script);
   });
 }
+function verificarAtualizacaoRemote(cpf, nascimento){
+  return new Promise((resolve, reject) => {
+    if (!CONFIG.SHEETS_URL) return resolve({ exists:false, verificado:false });
+    const cb = '__updCb' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+    const script = document.createElement('script');
+    let done = false;
+    const cleanup = () => { delete window[cb]; script.remove(); };
+    const timer = setTimeout(() => { if (!done){ done = true; cleanup(); reject(new Error('timeout')); } }, 10000);
+    window[cb] = data => { if (done) return; done = true; clearTimeout(timer); cleanup(); resolve(data || { exists:false, verificado:false }); };
+    script.onerror = () => { if (done) return; done = true; clearTimeout(timer); cleanup(); reject(new Error('network')); };
+    script.src = CONFIG.SHEETS_URL + (CONFIG.SHEETS_URL.includes('?') ? '&' : '?') +
+      'action=verificarAtualizacao&cpf=' + encodeURIComponent(digits(cpf)) +
+      '&nascimento=' + encodeURIComponent(nascimento) + '&callback=' + cb;
+    document.head.appendChild(script);
+  });
+}
+/* dados atuais da planilha -> campos do wizard, já formatados p/ exibição */
+function mapearExistente(data){
+  const out = {};
+  if (!data || typeof data !== 'object') return out;
+  Object.keys(data).forEach(k => { const v = data[k];
+    if (v !== undefined && v !== null && String(v).trim() !== '') out[k] = String(v).trim(); });
+  if (out.nascimento) out.nascimento = fmtSheetDate(out.nascimento);
+  if (out.cpf) out.cpf = mask.cpf(digits(out.cpf).padStart(11, '0'));
+  if (out.cnpj && !/^N\/?A$/i.test(out.cnpj)) out.cnpj = mask.cnpj(out.cnpj);
+  if (out.cep) out.cep = mask.cep(digits(out.cep).padStart(8, '0'));
+  if (out.numero && /^\d+(\.0+)?$/.test(out.numero)) out.numero = String(parseInt(out.numero, 10));
+  if (out.whatsapp) out.whatsapp = mask.phone(out.whatsapp);
+  delete out.timestamp;
+  return out;
+}
 async function checkCpfAndAdvance(s, el, v){
   if (!CONFIG.SHEETS_URL){ cpfDup = false; updateMode = false; updateRow = null; existingData = null; existingLoading = false; hideCpfFound(el); setErr(el, ''); return advance(s); }
   const seq = ++cpfCheckSeq;
@@ -654,7 +686,13 @@ function mapToSheet(obj){
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function buildReview(){
-  $('#review').innerHTML = LABELS.map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(A[k] || '')}</dd><button type="button" data-act="edit" data-k="${EDIT_TO[k] || k}">Editar</button></div>`).join('');
+  $('#review').innerHTML = LABELS.map(([k, l]) => {
+    const travado = publicUpdate && (k === 'cpf' || k === 'nascimento');
+    const acao = travado
+      ? '<span title="Para corrigir CPF ou data de nascimento, fale com nossa equipe" style="grid-column:2;grid-row:1/3;font:600 .85rem var(--text);color:var(--muted);padding:6px 10px">🔒</span>'
+      : `<button type="button" data-act="edit" data-k="${EDIT_TO[k] || k}">Editar</button>`;
+    return `<div><dt>${l}</dt><dd>${esc(A[k] || '')}</dd>${acao}</div>`;
+  }).join('');
   setErr(slides[cur], '');
 }
 async function send(){
@@ -676,8 +714,7 @@ async function send(){
       const txt = (await resp.text()).trim();
       if (txt === 'JA_CADASTRADO'){
         busy = false; btn.disabled = false; btn.firstChild.textContent = 'Enviar ';
-        err.innerHTML = 'Não foi possível confirmar sua identidade com a data de nascimento informada. Confira e tente de novo ou fale com nossa equipe. '
-          + '<button type="button" data-act="edit" data-k="nascimento">Corrigir data de nascimento</button>';
+        err.innerHTML = 'Não foi possível confirmar sua identidade com a data de nascimento do cadastro. Fale com nossa equipe pelo WhatsApp para atualizar seus dados.';
         return;
       }
       if (txt !== 'OK') throw new Error('resposta do servidor: ' + txt.slice(0, 80));
@@ -703,10 +740,47 @@ document.addEventListener('click', e => {
   if (act === 'send') return send();
   if (act === 'chip'){ const inp = $('input', slides[cur]); inp.value = t.dataset.v; return next(); }
   if (act === 'cpf-update'){
-    publicUpdate = true; cpfDup = true; updateMode = false;
     A.cpf = $('input', slides[cur]).value.trim();
-    hideCpfFound(slides[cur]); setErr(slides[cur], ''); editing = false;
-    return go(cur + 1); /* segue o wizard normalmente, sem dados antigos */
+    showCpfFound(slides[cur], ICON.pin + '<p>Para mostrar seus dados, confirme sua <b>data de nascimento</b>.<small>Assim garantimos que só você vê e altera o seu cadastro. Depois é só corrigir o que mudou — sem preencher tudo de novo.</small></p>'
+      + '<input id="upd-nascimento" inputmode="numeric" autocomplete="bday" placeholder="dd/mm/aaaa" '
+      + 'style="width:100%;max-width:240px;padding:12px 14px;margin:4px 0 10px;border:1.5px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);font:600 1.05rem var(--text);outline:none">'
+      + '<div><button type="button" class="chip alert" data-act="cpf-verify">Ver meus dados</button> '
+      + '<button type="button" class="chip" data-act="cpf-keep">Não, já está tudo certo</button></div>'
+      + '<p id="upd-msg" role="alert" style="margin-top:10px;color:#c0392b;font-weight:600"></p>', 'dup');
+    setErr(slides[cur], '');
+    const updInp = $('#upd-nascimento'); if (updInp) setTimeout(() => updInp.focus({preventScroll:true}), 60);
+    return;
+  }
+  if (act === 'cpf-verify'){
+    const updInp = $('#upd-nascimento'), msg = $('#upd-msg');
+    const nasc = updInp ? updInp.value.trim() : '';
+    if (!validDate(nasc)){ if (msg) msg.textContent = 'Digite sua data de nascimento no formato dd/mm/aaaa.'; if (updInp) updInp.focus(); return; }
+    t.disabled = true; if (msg) msg.textContent = '';
+    verificarAtualizacaoRemote(A.cpf, nasc).then(data => {
+      t.disabled = false;
+      if (!data || !data.verificado || !data.data){
+        if (msg) msg.textContent = 'Essa data de nascimento não confere com o cadastro. Confira e tente de novo — se continuar, fale com nossa equipe pelo WhatsApp.';
+        if (updInp) updInp.focus();
+        return;
+      }
+      /* prefill completo: cliente vê os dados atuais e altera só o que mudou */
+      const dados = mapearExistente(data.data);
+      Object.keys(A).forEach(kk => delete A[kk]);
+      Object.assign(A, dados);
+      A.cpf = mask.cpf(digits(A.cpf || '').padStart(11, '0'));
+      A.nascimento = dados.nascimento || nasc;
+      publicUpdate = true; updateMode = true; cpfDup = true; existingData = dados;
+      cepData = null; cepState = (A.cep && digits(A.cep).length === 8) ? 'ok' : 'idle';
+      cepFor = digits(A.cep || ''); addrFor = A.cep || ''; manual = false;
+      STEPS.forEach(st => { if (st.type === 'text' || st.type === 'cep'){ const inp2 = $('#f-' + st.key); if (inp2) inp2.value = A[st.key] || ''; } });
+      ['endereco','bairro','cidade','estado'].forEach(kk => { const f2 = $('#f-' + kk); if (f2) f2.value = A[kk] || ''; });
+      hideCpfFound(slides[cur]); setErr(slides[cur], ''); editing = false;
+      return go(IDX('review')); /* direto p/ a revisão, já preenchida */
+    }).catch(() => {
+      t.disabled = false;
+      if (msg) msg.textContent = 'Não conseguimos verificar agora. Confira sua internet e tente de novo.';
+    });
+    return;
   }
   if (act === 'cpf-keep'){
     const done = slides[IDX('done')];
@@ -719,20 +793,22 @@ document.addEventListener('click', e => {
     return go(IDX('done'));
   }
   if (act === 'manual'){ manual = true; A.cep = $('input', slides[cur]).value.trim(); setErr(slides[cur], ''); addrFor = ''; return go(IDX('endereco')); }
-  if (act === 'edit'){ editing = true; return go(IDX(t.dataset.k)); }
+  if (act === 'edit'){ if (publicUpdate && (t.dataset.k === 'cpf' || t.dataset.k === 'nascimento')) return; editing = true; return go(IDX(t.dataset.k)); }
 });
 document.addEventListener('input', e => {
+  if (e.target.id === 'upd-nascimento'){ e.target.value = mask.date(e.target.value); return; }
   const inp = e.target, s = STEPS[cur];
   if (inp.closest('.slide') !== slides[cur] || !inp.matches('input.big')) return;
   if (s.fmt && s.type !== 'address'){ const f = s.fmt(inp.value); if (f !== inp.value) inp.value = f; }
   slides[cur].classList.remove('invalid'); if (s.type !== 'cep') setErr(slides[cur], '');
   if (s.type === 'address') $$('.f', slides[cur]).forEach(x => x.classList.remove('invalid'));
-  if (s.key === 'cpf'){ cpfCheckSeq++; cpfDup = false; updateMode = false; publicUpdate = false; updateRow = null; existingData = null; existingLoading = false; hideCpfFound(slides[cur]); }
+  if (s.key === 'cpf'){ if (publicUpdate){ const nomeAnt = A.nome; Object.keys(A).forEach(kk => delete A[kk]); if (nomeAnt) A.nome = nomeAnt; } cpfCheckSeq++; cpfDup = false; updateMode = false; publicUpdate = false; updateRow = null; existingData = null; existingLoading = false; hideCpfFound(slides[cur]); }
   if (s.type === 'cep') onCepInput(inp);
 });
 document.addEventListener('keydown', e => {
   const s = STEPS[cur];
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){
+    if (e.target.id === 'upd-nascimento'){ e.preventDefault(); const b = $('[data-act="cpf-verify"]'); if (b) b.click(); return; }
     if (e.target.closest('button') && !e.target.matches('.opt')) return;
     e.preventDefault(); return next();
   }
