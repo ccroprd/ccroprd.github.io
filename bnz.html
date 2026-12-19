@@ -1301,11 +1301,16 @@ function normalizeClient(raw){
   else { c.cepDigits = cepDig; c.cep = cepTxt; }
   c.whatsDigits = digits(raw.whatsapp);
   c.whatsapp = c.whatsDigits ? mask.phone(c.whatsDigits) : '';
-  c.cnpj = raw.cnpj && !/^N\/?A$/i.test(raw.cnpj.trim()) ? mask.cnpj(raw.cnpj) : (raw.cnpj || '');
+  c.cnpj = String(raw.cnpj || raw.CNPJ || '').trim() && !/^N\/?A$/i.test(String(raw.cnpj || raw.CNPJ).trim()) ? mask.cnpj(String(raw.cnpj || raw.CNPJ)) : String(raw.cnpj || raw.CNPJ || '').trim();
   c.nascimento = raw.nascimento ? fmtSheetDate(raw.nascimento) : '';
   c.numero = raw.numero && /^\d+(\.0+)?$/.test(String(raw.numero).trim()) ? String(parseInt(raw.numero, 10)) : (raw.numero || '');
   c.redeSocial = String(raw.redeSocial || raw.rede_social || raw['rede social'] || raw['Rede Social'] || '').trim();
   c._row = raw._row || null;
+  if (!c.rg) c.rg = String(raw.RG || '').trim();
+  if (!c.nascimento && raw['Data de Nascimento']) c.nascimento = fmtSheetDate(raw['Data de Nascimento']);
+  ['rg','email','endereco','complemento','bairro','cidade','estado','segmento','salao','timestamp']
+    .forEach(k => { if (c[k] != null) c[k] = String(c[k]).trim(); });
+  c.aniversario = c.aniversario ? fmtSheetDate(c.aniversario) : '';
   c.uf = fmtUF(raw.estado);
   c.enderecoCompleto = montarEndereco(c);
   return c;
@@ -1612,18 +1617,57 @@ function novaBusca(keepTerm){
 // ============================================================
 // DETALHE + TEXTO PARA COPIAR
 // ============================================================
+// Detalhe fiel à planilha: TODOS os campos preenchidos, na ordem das
+// colunas. Campo novo na planilha (devolvido pelo servidor) aparece
+// sozinho no fim, com rótulo legível. Campo vazio não aparece.
 const CAMPOS = [
-  { key:'nome',              icon:'👤', label:'Cliente',   get:c => c.nome },
-  { key:'cpf',               icon:'🪪', label:'CPF',       get:c => c.cpf },
-  { key:'email',             icon:'📧', label:'E-mail',    get:c => c.email },
-  { key:'cep',               icon:'📮', label:'CEP',       get:c => c.cep },
-  { key:'enderecoCompleto',  icon:'📍', label:'Endereço',  get:c => c.enderecoCompleto || [c.endereco, c.numero, c.complemento, c.bairro, c.cidade, c.estado].filter(Boolean).join(' - ') },
-  { key:'whatsapp',          icon:'📱', label:'WhatsApp',  get:c => c.whatsapp },
-  { key:'segmento',          icon:'💼', label:'Segmento',  get:c => c.segmento },
-  { key:'redeSocial',        icon:'🌐', label:'Rede Social', get:c => c.redeSocial }
+  { key:'nome',        icon:'👤', label:'Cliente',            get:c => c.nome },
+  { key:'cpf',         icon:'🪪', label:'CPF',                get:c => c.cpf },
+  { key:'rg',          icon:'📄', label:'RG',                 get:c => c.rg },
+  { key:'cnpj',        icon:'🏢', label:'CNPJ',               get:c => c.cnpj },
+  { key:'nascimento',  icon:'🎂', label:'Data de Nascimento', get:c => c.nascimento },
+  { key:'email',       icon:'📧', label:'E-mail',             get:c => c.email },
+  { key:'endereco',    icon:'📍', label:'Endereço',           get:c => c.endereco },
+  { key:'numero',      icon:'🔢', label:'Número',             get:c => c.numero },
+  { key:'complemento', icon:'🏠', label:'Complemento',        get:c => c.complemento },
+  { key:'bairro',      icon:'🏘️', label:'Bairro',             get:c => c.bairro },
+  { key:'cep',         icon:'📮', label:'CEP',                get:c => c.cep },
+  { key:'cidade',      icon:'🏙️', label:'Cidade',             get:c => c.cidade },
+  { key:'estado',      icon:'🗺️', label:'Estado',             get:c => c.estado || c.uf },
+  { key:'redeSocial',  icon:'🌐', label:'Rede Social',        get:c => c.redeSocial },
+  { key:'whatsapp',    icon:'📱', label:'WhatsApp',           get:c => c.whatsapp },
+  { key:'segmento',    icon:'💼', label:'Segmento',           get:c => c.segmento },
+  { key:'salao',       icon:'🏪', label:'Salão/Empresa',      get:c => c.salao },
+  { key:'aniversario', icon:'🎉', label:'Aniversário',        get:c => c.aniversario },
+  { key:'timestamp',   icon:'🗓️', label:'Data do Cadastro',   get:c => c.timestamp }
 ];
+// Chaves internas/derivadas/aliases: nunca viram linha própria no detalhe.
+const CAMPOS_OCULTOS = new Set(['_row', 'cpfDigits', 'cepDigits', 'whatsDigits',
+  'uf', 'enderecoCompleto', 'rede_social', 'RG', 'CNPJ', 'CPF', 'E-mail', 'Email',
+  'Telefone', 'WhatsApp', 'Cidade', 'Estado', 'Bairro', 'CEP', 'Complemento',
+  'Número', 'Numero', 'Data de Nascimento', 'Rede Social', 'Segmento']);
+function rotuloCampo(k){
+  let s = String(k).replace(/[_-]+/g, ' ').replace(/([a-zà-ÿ])([A-Z])/g, '$1 $2')
+    .replace(/\s{2,}/g, ' ').trim();
+  s = s.replace(/^qual\s+(é\s+)?(o\s+|a\s+)?(seu\s+|sua\s+)?/i, '')
+       .replace(/\?+$/, '').trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : String(k);
+}
+function camposDoCliente(c){
+  if (!c) return [];
+  const conhecidos = new Set(CAMPOS.map(f => f.key));
+  const lista = CAMPOS.filter(f => String(f.get(c) || '').trim() !== '');
+  Object.keys(c).forEach((k, i) => {
+    if (conhecidos.has(k) || CAMPOS_OCULTOS.has(k) || k.charAt(0) === '_') return;
+    const v = c[k];
+    if (v == null || typeof v === 'object') return;
+    if (String(v).trim() === '') return;
+    lista.push({ key:'extra:' + i, icon:'📌', label:rotuloCampo(k), get:x => x[k] });
+  });
+  return lista;
+}
 function renderDetail(c){
-  $('#dadosRows').innerHTML = CAMPOS.map(f => {
+  $('#dadosRows').innerHTML = camposDoCliente(c).map(f => {
     const v = String(f.get(c) || '').trim();
     return `<div class="dado-row">
       <span class="dado-icon" aria-hidden="true">${f.icon}</span>
@@ -1655,7 +1699,7 @@ function montarTextoCliente(c){
   const pad = n => String(n).padStart(2, '0');
   let msg = '🌸 *DADOS DO CLIENTE — ESTÉTICA PROFISSIONAL*\n';
   msg += `📅 ${pad(now.getDate())}/${pad(now.getMonth()+1)}/${now.getFullYear()} às ${pad(now.getHours())}:${pad(now.getMinutes())}\n\n`;
-  CAMPOS.forEach(f => {
+  camposDoCliente(c).forEach(f => {
     const v = String(f.get(c) || '').trim();
     if (!v) return; // omite campo vazio no texto copiado
     if (f.key === 'nome') msg += `👤 Cliente: *${v}*\n`;
@@ -1697,7 +1741,7 @@ async function copiarCliente(){
 }
 async function copiarCampo(key){
   if (!selected) return;
-  const f = CAMPOS.find(x => x.key === key);
+  const f = camposDoCliente(selected).find(x => x.key === key);
   if (!f) return;
   const v = String(f.get(selected) || '').trim();
   if (!v) return;
